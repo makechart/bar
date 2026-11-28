@@ -80,6 +80,13 @@ for k in <[single many neg longname empty]> =>
   for type in <[column bar]> =>
     cases.push {name: "data:#k,type=#type", data: k, config: {type}}
 
+# 圖例在下方: y 軸欄依標籤寬度, 不跟繪圖區重疊 ( 原本寫死 2em, 長標籤蓋到長條 )
+no-overlap = (c) ->
+  [y, v] = [c.layout.get-box(\yaxis), c.layout.get-box(\view)]
+  if y.x + y.width > v.x + 1 => throw new Error("yaxis ( #{Math.round y.x}+#{Math.round y.width} ) overlaps view ( x #{Math.round v.x} )")
+for type in <[column bar]> =>
+  cases.push {name: "legend:bottom,longname,type=#type", data: \longname, config: {type, legend: {position: \bottom}}, steps: [no-overlap]}
+
 cases ++= [
   * name: "sort:size-desc", config: {sort: {enabled: true, dimension: \size, dir: \desc}}
   * name: "sort:name-desc", config: {sort: {enabled: true, dimension: \name, dir: \desc}}

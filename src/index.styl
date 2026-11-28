@@ -12,7 +12,8 @@
     padding-left: 1em
 
 .pdl-layout.legend-bottom > div[data-type=layout]
-  grid-template-columns: 2em 1fr
+  /* y 軸欄跟圖例在右邊時一樣依標籤寬度 ( 寫死 2em 時長的標籤會蓋到長條 ) */
+  grid-template-columns: fit-content(2em) 1fr
   grid-template-rows: 1fr fit-content(2em) fit-content(3em)
   .pdl-cell[data-name=legend]
     padding-top: 1em
