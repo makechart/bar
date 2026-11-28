@@ -1,5 +1,12 @@
 # Change Logs
 
+## v0.0.17
+
+ - legend at the bottom: the y axis column fits its labels ( `fit-content` as with the legend on the right ). it was a fixed
+   2em, so long labels ran over the bars and the axis line moved into the plot
+ - add test cases `legend:bottom,longname,type=column|bar` ( the y axis doesn't overlap the plot )
+
+
 ## v0.0.16
 
  - declare `tabinfo`, the section descriptions ( needs `@plotdb/chart` >= 3.17.0 ): the axis / legend / bin
