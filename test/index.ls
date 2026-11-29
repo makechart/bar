@@ -115,6 +115,9 @@ peek-label = (c, ctx) ->
 cases ++= [
   * name: "label:people,type=bar", data: \people, size: [480 460], config: {type: \bar}, steps: [all-labels]
   * name: "label:peek,type=bar", data: \many, config: {type: \bar}, steps: [peek-label]
+  # 格子太矮 ( band 比字高 + 間距還小 ): 開 shrink 就縮字而不是抽稀
+  * name: "label:shrink,type=bar", data: \people, size: [480 300], config: {type: \bar, yaxis: {label: {shrink: true}}}, steps: [all-labels]
+  * name: "label:shrink-min,type=bar", data: \many, config: {type: \bar, yaxis: {label: {shrink: true, min-size: 8}}}
   * name: "sort:size-desc", config: {sort: {enabled: true, dimension: \size, dir: \desc}}
   * name: "sort:name-desc", config: {sort: {enabled: true, dimension: \name, dir: \desc}}
   * name: "gap:20", config: {gap: 20}
