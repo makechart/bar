@@ -45,6 +45,13 @@ data =
     d.raw.map (r, i) -> r.name = "a quite long category name #i"
     d
   empty: {raw: [], binding: fruit!binding}
+  # 20 個 2~3 字的中文人名, 單一系列 ( 類別軸標籤擠不擠 )
+  people: do ->
+    r = mctest.random 11
+    sur = <[陳 林 黃 張 李 王 吳 劉 蔡 楊]>
+    given = <[志明 春嬌 美玲 家豪 怡君 建宏 淑芬 冠宇 雅婷 俊傑 凡 枚莎 炳甫 宗翰 欣怡 承恩 佳穎 柏宇 詩涵 子軒]>
+    raw: [0 til 20].map (i) -> {name: sur[i % 10] + given[i], votes: Math.round(1000 + r! * 9000)}
+    binding: size: [{key: \votes, name: "得票"}], name: {key: \name}
   subset: subset-of fruit!
   # 直方圖: 原始數值, 沒有分組過. 綁 value 就會自動分組
   scores: scores!
@@ -87,7 +94,27 @@ no-overlap = (c) ->
 for type in <[column bar]> =>
   cases.push {name: "legend:bottom,longname,type=#type", data: \longname, config: {type, legend: {position: \bottom}}, steps: [no-overlap]}
 
+# 類別軸的標籤: band 放得下一個字高就全部顯示 ( 縱軸堆疊的字不套並排用的 1.5em 間距 )
+shown-labels = (a) -> a._ticks.filter (t) -> t.n.t.style.opacity == '1'
+all-labels = (c) ->
+  a = c.yaxis
+  if shown-labels(a).length != c.data.length =>
+    throw new Error("band #{c.scale.y.bandwidth!.toFixed 1}px 放得下, 卻只顯示 #{shown-labels(a).length} / #{c.data.length} 個標籤")
+# 放不下而被藏起來的標籤: 滑鼠移到那一根 bar 上就亮出來, 移開恢復
+peek-label = (c, ctx) ->
+  a = c.yaxis
+  t = a._ticks.find (t) -> t.n.t.style.opacity == '0'
+  if !t => throw new Error("應該要有被藏起來的標籤")
+  before = shown-labels(a).length
+  bar = Array.from(c.svg.querySelectorAll \rect).find (n) -> n.__data__ and n.__data__.raw? and n.__data__.group == t.v
+  bar.dispatchEvent new MouseEvent(\mousemove, {bubbles: true, clientX: 0, clientY: 0})
+  if t.n.t.style.opacity != '1' => throw new Error("滑鼠移到 #{t.v} 上, 標籤沒有亮出來")
+  ctx.snap \peek
+  c.svg.dispatchEvent new PointerEvent(\pointerleave)
+  if t.n.t.style.opacity != '0' or shown-labels(a).length != before => throw new Error("滑鼠移開後沒有恢復")
 cases ++= [
+  * name: "label:people,type=bar", data: \people, size: [480 460], config: {type: \bar}, steps: [all-labels]
+  * name: "label:peek,type=bar", data: \many, config: {type: \bar}, steps: [peek-label]
   * name: "sort:size-desc", config: {sort: {enabled: true, dimension: \size, dir: \desc}}
   * name: "sort:name-desc", config: {sort: {enabled: true, dimension: \name, dir: \desc}}
   * name: "gap:20", config: {gap: 20}

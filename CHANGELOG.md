@@ -1,5 +1,14 @@
 # Change Logs
 
+## v0.0.18
+
+ - hover a bar: if its label on the category axis was hidden for lack of room, show it until the pointer leaves
+   ( `axis.peek`, needs @plotdb/chart >= 3.18.0; does nothing with older versions )
+ - with @plotdb/chart >= 3.18.0 the category axis shows every label whenever a bar is at least ~1.2 lines tall
+   ( it used to keep 1.5em between stacked labels, so 12px names on 21px bars showed every 2nd one ). test cases
+   `label:people` and `label:peek`
+
+
 ## v0.0.17
 
  - legend at the bottom: the y axis column fits its labels ( `fit-content` as with the legend on the right ). it was a fixed

@@ -141,9 +141,22 @@ mod = ({context, t}) ->
     @legend.on \select, ~> @bind!; @resize!; @render!
     # d3.brush covers the whole svg element. need to support by calculation. TODO
     # for now we simply hide brush group if brush is not enabled
+    # 類別軸的標籤放不下時會被抽稀. 滑鼠移到某一根 bar 上, 就把它那一格的標籤暫時亮出來
+    # ( axis.peek, @plotdb/chart >= 3.18.0; 舊版沒有就不做 )
+    peek = (name) ~>
+      a = if @type == \column => @xaxis else @yaxis
+      if a and a.peek => a.peek name
+    @svg.addEventListener \pointerleave, -> peek null
     @tip = new chart.utils.tip {
       root: @root
       accessor: ({evt}) ~>
+        ret = tip-of evt
+        # bar 的 group 才是類別軸上的那一格 ( name 是系列名稱 )
+        peek(if ret => ret.group else null)
+        ret
+      range: ~> @layout.get-node \view .getBoundingClientRect!
+    }
+    tip-of = (evt) ~>
         if !(evt.target and data = evt.target.__data__) => return null
         # brush 蓋在整個繪圖區上, 開著的時候 hover 全部打在它身上, tip 就再也出不來.
         # 拿座標往下找真正被指到的那一根 - elementsFromPoint 回傳的是整疊命中的元素,
@@ -166,8 +179,6 @@ mod = ({context, t}) ->
           fmt = @cfg?[if @type == \column => \yaxis else \xaxis]?label?format or '.2s'
           "#{format.from(fmt)(data.raw)}#{data.unit or ''}"
         return {name: data.name or '', group: data.group or '', value: v, value-alt: p}
-      range: ~> @layout.get-node \view .getBoundingClientRect!
-    }
     /* # this is a PoC of updating brush automatically
     setInterval (~>
       if @cfg.type == \column =>
