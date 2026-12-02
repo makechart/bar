@@ -1,5 +1,10 @@
 # Change Logs
 
+## v0.0.19
+
+ - specify the `@makechart/base` version in `extend` ( `^0.2.2` ), instead of always loading the latest base ( main )
+
+
 ## v0.0.18
 
  - hover a bar: if its label on the category axis was hidden for lack of room, show it until the pointer leaves
