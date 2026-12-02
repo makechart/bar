@@ -261,6 +261,10 @@ mod = ({context, t}) ->
     @type = @cfg.type or \column
     @brush = @brushs[@brush-type!]
     @legend.config @cfg.legend
+    # 配色依系列 ( 資料欄位 ) 順序先分好: 圖例是反過來畫的, 讓它先拿色的話, 顏色會跟著畫了幾次而變
+    # ( 換 palette 時 tint.set 會 reset, 只畫一次的分享頁與重畫多次的編輯器就不一樣 )
+    if @cfg.palette => @tint.set @cfg.palette
+    @series.map (s) ~> @tint.get(s.name or s.key)
     # order reversed to make it visually aligned with bar.
     @legend.data [{
       key: i, text: @series[i].name or @series[i].key

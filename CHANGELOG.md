@@ -1,5 +1,10 @@
 # Change Logs
 
+## v0.0.20
+
+ - fix bug: series colors depended on how many times the chart was drawn ( the legend, drawn in reverse order, took colors first, and setting the palette reset that only on the first draw ), so the editor and the shared page could color the series differently. colors are now assigned in series ( data column ) order: the first column always gets the first color. snapshots updated
+
+
 ## v0.0.19
 
  - specify the `@makechart/base` version in `extend` ( `^0.2.2` ), instead of always loading the latest base ( main )
