@@ -38,9 +38,153 @@ space-of = (bin, dir, v) ->
   f = (v - info.edges[i]) / (info.edges[i + 1] - info.edges[i])
   s(d.name) + bw * (if r.0 > r[r.length - 1] => 1 - f else f)
 
+# ---- 數值標籤 ( label ) 共用的小工具
+svgns = "http://www.w3.org/2000/svg"
+# 標籤與長條末端 ( 或長條邊緣 ) 的距離 ( px )
+label-pad = 4
+# 標籤擺法: inside / center / outside, 或 total ( 堆疊時在整根末端標總和 ).
+#  - auto: 堆疊 ( 兩段以上 ) 時寫在每段中間, 其他寫在末端外側
+#  - 堆疊時每一段的外側就是下一段, 所以 outside 改成整根的總和; percent 的總和都是 100%, 改寫在每段中間
+label-mode = (cfg, nvis) ->
+  pos = (cfg.label or {}).position or \auto
+  stacked = cfg.multiple == \stack and nvis > 1
+  if pos == \auto => pos = if stacked => \center else \outside
+  if stacked and pos == \outside => pos = if cfg.percent => \center else \total
+  pos
+# 顏色的亮度 ( 0 ~ 1 ), 給標籤挑黑字或白字. 認不得的回傳 null
+luma = (c) ->
+  c = "#{c or ''}".trim!
+  if m = /^#([0-9a-f]{3})$/i.exec c => v = m.1.split('').map -> parseInt(it + it, 16)
+  else if m = /^#([0-9a-f]{6})/i.exec c => v = [0 1 2].map (i) -> parseInt m.1.substr(i * 2, 2), 16
+  else if m = /^rgba?\(([^)]+)\)/i.exec c => v = m.1.split(/[\s,\/]+/).filter(-> it).map -> parseFloat it
+  else return null
+  if v.length < 3 or v.slice(0, 3).some(-> isNaN it) => return null
+  (0.299 * v.0 + 0.587 * v.1 + 0.114 * v.2) / 255
+# 圓角時繪圖區的 clipPath ( 長條的起點那一端往基線外延伸, 再裁掉 ). 同一頁可能有好幾張圖, id 要不同
+clip-count = 0
+
 mod = ({context, t}) ->
   {chart} = context
   {scale: Scale, brush: Brush, format, debounce, anim: {join}} = chart.utils
+  # 標籤的數值格式. percent 時標的是比例 ( 0 ~ 1 )
+  # 沒設格式時: 三位有效數字, 千以上用 k / M ( .3~s 的 0.4 會寫成 400m, 標籤上不好讀 )
+  label-format = (cfg) ->
+    if (f = (cfg.label or {}).format) => return (try format.from(f) catch e => format.from('.3~s'))
+    if cfg.percent => return format.from '.0%'
+    [big, small] = [format.from('.3~s'), format.from(',.3~r')]
+    (v) -> if Math.abs(v) >= 1000 => big(v) else small(v)
+  # 以下幾個以圖表為 this 呼叫 ( .call @ ). chart 只轉接 mod 認得的方法, 自訂的不能掛在 mod 上
+  # 一串文字在 size px 時的寬度. 暫時放一個 text 進繪圖區量, 量完拿掉 ( 不留在畫面上 )
+  text-width = (texts, size) ->
+    if !texts.length => return []
+    n = document.createElementNS svgns, \text
+    n.setAttribute \font-size, "#{size}px"
+    n.setAttribute \visibility, \hidden
+    @g.view.appendChild n
+    ret = texts.map (t) ->
+      n.textContent = t
+      try n.getComputedTextLength! catch e => (t.length * size * 0.6)
+    @g.view.removeChild n
+    ret
+
+  # 圓角時把長條那一層裁到基線為止 ( 長條起點那一端會往基線外多畫一點, 見 render 的 shape ).
+  # 沒有圓角就整個拿掉, 畫面跟以前完全一樣
+  clip = (enabled) ->
+    if !enabled =>
+      if @_clip-node =>
+        if @_clip-node.parentNode => @_clip-node.parentNode.removeChild @_clip-node
+        @_clip-node = null
+        @g.subview.removeAttribute \clip-path
+      return
+    if !@_clip-node =>
+      @_clip-node = document.createElementNS svgns, \clipPath
+      @_clip-node.setAttribute \id, (id = "mc-bar-clip-#{++clip-count}")
+      @_clip-node.appendChild document.createElementNS(svgns, \rect)
+      @g.view.insertBefore @_clip-node, @g.subview
+      @g.subview.setAttribute \clip-path, "url(##id)"
+    big = 100000
+    r = @_clip-node.firstChild
+    [x, y, w, h] = if @type == \column => [-big, -big, 2 * big, big + @scale.y(0)]
+    else [@scale.x(0), -big, big, 2 * big]
+    for k, v of {x, y, width: w, height: h} => r.setAttribute k, v
+
+  # 數值標籤: 量字寬, 依擺法決定位置; 放不下的改放外側 ( 能的話 ) 或不顯示.
+  # cands 由 render 給: 每一段 ( kind seg ) 或堆疊的總和 ( kind total ), 帶著長條的最終位置
+  labels = (cands = []) ->
+    lc = @cfg.label or {}
+    if !lc.show =>
+      if @g.label =>
+        Array.from(@g.label.childNodes).map ~> @anim.interrupt it
+        if @g.label.parentNode => @g.label.parentNode.removeChild @g.label
+        @g.label = null
+      return
+    if !@g.label =>
+      @g.label = document.createElementNS svgns, \g
+      @g.label.setAttribute \class, \labels
+      @g.label.setAttribute \pointer-events, \none
+      @g.view.insertBefore @g.label, @g.brush
+    size = +lc.size or 11
+    col = @type == \column
+    box = @layout.get-box \view
+    [pv, ps, cv, cs] = if col => <[y height x width]> else <[x width y height]>
+    # 值軸方向的範圍. column 往上長 ( 座標變小 ), bar 往右長
+    lim = if col => box.height else box.width
+    dir = if col => -1 else 1
+    bw = if col => @scale.x.bandwidth! else @scale.y.bandwidth!
+    group = @cfg.multiple == \group
+    inner-gap = +(@cfg.bar or {}).inner-gap or 0
+    mode = label-mode @cfg, @series.filter((s, i) ~> @legend.is-visible i).length
+    widths = text-width.call @, cands.map(-> it.text), size
+    # 長條在值軸上的起點與末端
+    ends = (a) -> if col => [a[pv] + a[ps], a[pv]] else [a[pv], a[pv] + a[ps]]
+    items = []
+    cands.map (c, i) ~>
+      w = widths[i]
+      [ext, across] = if col => [size, w] else [w, size]
+      a = c.a0
+      [st, en] = ends a
+      if c.kind == \total => en = ends(c.a1).1
+      fit-in = Math.abs(en - st) >= ext + 2 * label-pad and across <= a[cs] - 1
+      out = en + dir * (label-pad + ext / 2)
+      # 外側: 不能超出繪圖區; 分組時不能跨到隔壁那根的位置
+      room = if group and c.kind == \seg => a[cs] + inner-gap else bw - 2
+      fit-out = out - ext / 2 >= 0 and out + ext / 2 <= lim and across <= room
+      place = if c.kind == \total => (if fit-out => \outside else null)
+      else if mode == \outside => (if fit-out => \outside else if fit-in => \inside else null)
+      else if fit-in => mode
+      else if c.outer and fit-out => \outside
+      else null
+      if !place => return
+      along = if place == \inside => en - dir * (label-pad + ext / 2)
+      else if place == \center => (st + en) / 2
+      else out
+      cross = c.cat + a[cv] + a[cs] / 2
+      color = if lc.color and lc.color != \auto => lc.color
+      # 長條外, 或長條的填色很淡 ( 線稿 ): 用文字顏色
+      else if place == \outside or (c.bar-opacity ? 1) < 0.5 => \currentColor
+      else if (l = luma c.fill)? and l > 0.6 => \#222
+      else \#fff
+      [x, y] = if col => [cross, along] else [along, cross]
+      items.push {key: c.key, text: c.text, x, y, color, opacity: c.opacity}
+    tj = join root: @g.label, tag: \text, cls: \label, data: items, key: (d) -> d.key
+    tj.exit.map (n) ~>
+      @anim.interrupt n
+      if n.parentNode => n.parentNode.removeChild n
+    # 新的標籤直接出現在終點 ( 淡入 ), 不跟著長條從基線飛上來
+    tj.enter.map (n) ->
+      d = n.__data__
+      n.setAttribute \text-anchor, \middle
+      n.setAttribute \dominant-baseline, \central
+      n.setAttribute \x, d.x
+      n.setAttribute \y, d.y
+      n.setAttribute \opacity, 0
+    tj.nodes.map (n) ~>
+      d = n.__data__
+      n.textContent = d.text
+      n.setAttribute \font-size, "#{size}px"
+      n.setAttribute \fill, d.color
+      @anim.tween n, {x: d.x, y: d.y, opacity: d.opacity}
+
   sample: ->
     cat = <[apple banana peach orange]>
     raw: [0 to 10].map (val) ~>
@@ -51,32 +195,46 @@ mod = ({context, t}) ->
       size: [0 to 3].map (i) -> {key: cat[i], unit: "KG"}
       name: {key: "name"}
   # 樣式預設集: 編輯器套用時先重設為預設值、再合併 config ( palette 與 background 保留 ),
-  # 所以 config 只寫跟預設不同的部分, 不寫配色也不碰資料相關設定
+  # 所以 config 只寫跟預設不同的部分, 不寫配色.
+  # 樣式只管外觀, 結構交給內建圖表 ( 柱狀 / 長條 / 分組 / 堆疊 / 100% / 直方圖 ):
+  # 不碰 type、multiple、percent、bin、sort、brush、dancing 這些改變資料意義或排列的設定,
+  # 套到任何組合都不會壞. 軸也只動兩軸一起改才合理的部分 ( type 切換時 x / y 軸的角色會對調 )
   styles:
     * id: \default, name: {en: "Default", "zh-TW": "預設"}, config: {}
-    * id: \grouped, name: {en: "Grouped", "zh-TW": "並排分組"}
+    # 圓角柔和: 外端圓角、間距加大, 拿掉刻度線
+    * id: \rounded, name: {en: "Rounded", "zh-TW": "圓角柔和"}
       config:
-        multiple: \group
-        gap: 8
-        yaxis: {grid: {show: true}}
-    * id: \horizontal, name: {en: "Horizontal", "zh-TW": "橫向長條"}
+        gap: 10
+        bar: {radius: 8}
+        xaxis: {tick: {inner: 0}}
+        yaxis: {tick: {inner: 0}}
+    # 數值標籤: 直接把數值寫在長條上 ( 單一系列 / 分組寫在末端外側, 堆疊寫在每一段中間 )
+    * id: \labeled, name: {en: "Value labels", "zh-TW": "數值標籤"}
       config:
-        type: \bar
-        gap: 6
-        xaxis: {grid: {show: true, dash: '3,3', opacity: 0.25}}
-        legend: {position: \bottom}
-    * id: \percent, name: {en: "100% stacked", "zh-TW": "百分比堆疊"}
+        gap: 4
+        bar: {radius: 2}
+        label: {show: true}
+        xaxis: {tick: {inner: 0}}
+        yaxis: {tick: {inner: 0}}
+    # 細長: 長條限寬、膠囊狀端點, 留大量空白
+    * id: \slim, name: {en: "Slim", "zh-TW": "細長"}
       config:
-        percent: true
-        gap: 0
-        legend: {position: \bottom}
-        # 0 到 1 的比例, 預設的 .3s 會顯示成 800m
-        yaxis: {label: {format: '.1f'}}
+        gap: 2
+        bar: {max-width: 8, inner-gap: 2, radius: 4}
+        xaxis: {tick: {inner: 0}, baseline: {show: false}}
+        yaxis: {tick: {inner: 0}, baseline: {show: false}}
+    # 極簡: 沒有軸線、刻度與軸標題, 長條緊貼成色塊, 圖例放下方
     * id: \minimal, name: {en: "Minimal", "zh-TW": "極簡"}
       config:
-        gap: 12
-        yaxis: {enabled: false}
+        gap: 0
         xaxis: {baseline: {show: false}, tick: {inner: 0}, caption: {show: false}}
+        yaxis: {baseline: {show: false}, tick: {inner: 0}, caption: {show: false}}
+        legend: {position: \bottom}
+    # 外框線稿: 淡淡的填色加上同色外框
+    * id: \outline, name: {en: "Outline", "zh-TW": "外框線稿"}
+      config:
+        gap: 8
+        bar: {opacity: 0.18, stroke-width: 1.5, radius: 2}
   config: {
     legend: {} <<< chart.utils.config.preset.legend
     xaxis: JSON.parse(JSON.stringify(chart.utils.config.preset.axis))
@@ -93,12 +251,35 @@ mod = ({context, t}) ->
     percent: type: \boolean, default: false, desc: {en: "draw each series as a share of its bar's total, so stacked bars all reach 100%", "zh-TW": "以各系列佔該長條總和的比例來畫，堆疊的長條都會到 100%"}
     dancing: type: \boolean, default: true, desc: {en: "click the chart to line up the stacked bars on the next series in turn, so that series is easy to compare ( stack mode, not with percent )", "zh-TW": "點擊圖表時，依序改以下一個系列為基準對齊堆疊的長條，方便比較該系列 ( 用於 stack，開啟 percent 時不作用 )"}
     gap: type: \number, default: 2, min: 0, max: 100, step: 1, desc: {en: "space between bars ( px ); in group mode, the space between groups", "zh-TW": "長條之間的間距 ( px )；group 模式下是每組之間的間距"}
+    # 長條本身的外觀. 預設值 = 一直以來的樣子 ( 直角、不限寬、沒有外框 )
+    bar:
+      radius: type: \number, default: 0, min: 0, max: 100, step: 0.5, desc: {en: "corner radius of the bar ends ( px ); only the end away from the baseline is rounded, and a stacked bar rounds only the end of the whole stack. kept within half the bar thickness, so a large value gives fully round ends", "zh-TW": "長條末端的圓角半徑 ( px )；只圓離基線較遠的那一端，堆疊時只圓整根的最外端。不會超過長條粗細的一半，所以設很大就是半圓的端點"}
+      max-width: type: \number, default: 0, min: 0, max: 500, step: 1, desc: {en: "largest thickness of a bar ( px ); bars are centered in their slot. 0 for no limit", "zh-TW": "長條最粗多少 ( px )，變細的長條置中在原本的位置；0 表示不限制"}
+      inner-gap: type: \number, default: 0, min: 0, max: 50, step: 0.5, desc: {en: "space between the bars in a group ( px, group mode )", "zh-TW": "同一組裡長條之間的間距 ( px，用於 group 模式 )"}
+      opacity: type: \number, default: 1, min: 0, max: 1, step: 0.01, desc: {en: "opacity of the bar fill ( 0 to 1 ); with an outline, a low value gives a line-art look", "zh-TW": "長條填色的不透明度 ( 0 到 1 )；搭配外框、設低一點就是線稿的樣子"}
+      stroke:
+        type: \color, default: \auto, presets: <[auto]>
+        desc: {en: "color of the bar outlines; auto uses the bar's own color", "zh-TW": "長條外框的顏色；auto 使用長條本身的顏色"}
+        i18n: en: {"auto": "Auto"}, "zh-TW": {"auto": "自動"}
+      stroke-width: type: \number, default: 0, min: 0, max: 20, step: 0.5, desc: {en: "thickness of the bar outlines ( px ); 0 draws none", "zh-TW": "長條外框的粗細 ( px )；0 表示不畫外框"}
+    # 數值標籤. 放不下的會改放到外側 ( 單一長條或堆疊最外段 ), 再放不下就不顯示
+    label:
+      show: type: \boolean, default: false, desc: {en: "write the values on the bars", "zh-TW": "把數值寫在長條上"}
+      position: type: \choice, values: <[auto inside center outside]>, default: \auto, desc: {en: "where the labels go: inside near the end of the bar, center in the middle, outside past the end. stacked bars with outside get one label with the total at the end of the stack ( with percent, labels go in the middle instead ). auto: center when stacked, outside otherwise. a label that doesn't fit moves outside if it can, or is hidden", "zh-TW": "標籤的位置：inside 在長條內靠末端，center 在中間，outside 在末端外側。堆疊時選 outside 是在整根末端標總和 ( 開啟 percent 時改標在每段中間 )。auto：堆疊時 center，其他 outside。放不下的標籤能移到外側就移，不行就不顯示"}
+      format: type: \format, default: '', desc: {en: "number format of the labels, e.g. .3s or ,.1f ( d3-format ); with percent the labels are shares ( 0 to 1 ), e.g. .1%. empty: 3 significant digits ( k, M from a thousand up ), or .0% with percent", "zh-TW": "標籤的數值格式，例如 .3s 或 ,.1f ( d3-format )；開啟 percent 時標籤是比例 ( 0 到 1 )，例如 .1%。空白時取三位有效數字 ( 千以上用 k、M )，開啟 percent 時用 .0%"}
+      size: type: \number, default: 11, min: 6, max: 48, step: 0.5, desc: {en: "font size of the labels ( px )", "zh-TW": "標籤的字級 ( px )"}
+      color:
+        type: \color, default: \auto, presets: <[auto]>
+        desc: {en: "color of the labels; auto picks black or white to contrast with the bar, and the text color outside the bars", "zh-TW": "標籤的顏色；auto 在長條上依底色自動選黑或白，長條外用文字顏色"}
+        i18n: en: {"auto": "Auto"}, "zh-TW": {"auto": "自動"}
     # 打開而且有綁 value 時才有作用: 原始數值分組成區間 ( 直方圖 ), 見 @plotdb/chart utils/bin
     bin: JSON.parse(JSON.stringify(chart.utils.config.preset.bin))
   # 段落 ( tab ) 的說明, key 是段落的路徑. preset 的段落由 chart.utils.config.tabinfo 掛上來, 共用的 common 由核心補
   tabinfo: chart.utils.config.tabinfo({xaxis: \axis, yaxis: \axis, legend: \legend, bin: \bin}) <<<
     sort: desc: {en: "sort the bars by name or by size, instead of keeping the data order", "zh-TW": "依名稱或大小排序長條，而不是照資料原本的順序"}
     brush: desc: {en: "drag across the chart to select a range of bars, which filters other charts on a dashboard", "zh-TW": "在圖上拖曳選取一段長條，並篩選儀表板上的其他圖"}
+    bar: desc: {en: "look of the bars: rounded ends, largest thickness, space within a group, fill opacity and outline", "zh-TW": "長條的外觀：末端圓角、最大粗細、組內間距、填色透明度與外框"}
+    label: desc: {en: "values written on the bars: position, format, size and color", "zh-TW": "寫在長條上的數值：位置、格式、字級與顏色"}
   dimension:
     size: {type: \R, multiple: true, name: "size"}
     name: {type: \NCO, name: "name"}
@@ -128,7 +309,6 @@ mod = ({context, t}) ->
         if @legend.is-visible(@align-idx) or @align-idx == idx => break
       @resize!
       @render!
-    svgns = "http://www.w3.org/2000/svg"
     @g = Object.fromEntries <[view xaxis yaxis legend]>.map ~> [it, @layout.get-group it]
     @g.subview = @g.view.appendChild document.createElementNS(svgns, \g)
     @g.brush = @g.view.appendChild document.createElementNS(svgns, \g)
@@ -391,6 +571,25 @@ mod = ({context, t}) ->
         else ''
       )
 
+    # 數值標籤寫在末端外側時, 數值軸的盡頭留出標籤的空間, 最長的那根才放得下.
+    # percent 的堆疊每根都到 100%, 外側本來就放不下 ( 會改放內側 ), 不留
+    @_headroom = 0
+    lc = @cfg.label or {}
+    if lc.show =>
+      nvis = @series.filter((s, i) ~> @legend.is-visible i).length
+      m = label-mode @cfg, nvis
+      if m in <[outside total]> and !(@cfg.percent and @cfg.multiple == \stack) =>
+        size = +lc.size or 11
+        @_headroom = if @type == \column => size + label-pad + 1
+        else
+          fmt = label-format @cfg
+          texts = []
+          @data.map (d) ~>
+            if m == \total => return texts.push fmt(d.sum)
+            sum = if @cfg.percent => (d.size.filter((v, i) ~> @legend.is-visible i).reduce(((a, b) -> a + b), 0) >? 1) else 1
+            d.size.map (v, i) ~> if @legend.is-visible(i) => texts.push fmt(if @cfg.percent => v / sum else v)
+          (Math.max.apply(Math, [0] ++ text-width.call(@, texts, size))) + label-pad + 2
+
     # xaxis and yaxis affect each other and they all affect view.
     # we may need to update them until stable but for now we simply layout twice.
     for i from 0 til 2 =>
@@ -399,8 +598,9 @@ mod = ({context, t}) ->
       [w,h] = [box.width, box.height]
       @tint.set @cfg.palette
       r = @cfg.dot-size or 3
-      @scale.x.range [0, w - r]
-      @scale.y.range [h, r]
+      hr = @_headroom or 0
+      @scale.x.range [0, w - r - (if @type == \bar => hr else 0)]
+      @scale.y.range [h, r + (if @type == \column => hr else 0)]
       @xaxis.render!
       @yaxis.render!
 
@@ -423,6 +623,21 @@ mod = ({context, t}) ->
     pos = (d) ~>
       if @type == \column => "translate(#{scale.x(d.name)},0)"
       else "translate(0,#{scale.y(d.name)})"
+    # 長條外觀 ( cfg.bar ) 與數值標籤 ( cfg.label )
+    bc = cfg.bar or {}
+    radius = +bc.radius or 0
+    max-w = +bc.max-width or 0
+    inner-gap = +bc.inner-gap or 0
+    bar-opacity = if bc.opacity? and !isNaN(+bc.opacity) => +bc.opacity else 1
+    stroke-w = +bc.stroke-width or 0
+    lc = cfg.label or {}
+    nvis = series.filter((s, i) -> legend.is-visible i).length
+    lmode = if lc.show => label-mode cfg, nvis else null
+    lfmt = if lc.show => label-format cfg else null
+    # 標籤候選 ( 位置在下面量過字寬後才決定 )
+    lcands = []
+    # 圓角: 長條起點那一端往基線外延伸 ( 見 shape ), 繪圖區要裁到基線為止
+    clip.call @, radius > 0
     gj = join root: @g.subview, tag: \g, cls: \bar, data: @data
     gj.exit.map drop
     gj.enter.map (n) -> n.setAttribute \transform, pos(n.__data__)
@@ -486,23 +701,70 @@ mod = ({context, t}) ->
         a = {}
         # group bar
         if cfg.multiple == \group =>
-          a[cv] = gap/2 + d.order * (bw - gap) / bars.length
-          a[cs] = (bw - gap) / bars.length
+          # 沒設組內間距與寬度上限時照原本的算法 ( 數值完全一樣 )
+          if !(inner-gap or max-w) =>
+            a[cv] = gap/2 + d.order * (bw - gap) / bars.length
+            a[cs] = (bw - gap) / bars.length
+          else
+            n = bars.length
+            room = bw - gap
+            # 組內間距最多吃掉到每根剩 1px
+            ig = if n > 1 => (Math.min(inner-gap, (room - n) / (n - 1)) >? 0) else 0
+            w1 = (room - ig * (n - 1)) / n
+            if max-w => w1 <?= max-w
+            used = w1 * n + ig * (n - 1)
+            a[cv] = gap/2 + (room - used) / 2 + d.order * (w1 + ig)
+            a[cs] = w1
           a[pv] = Math.round(Math.min(sv(0), sv(v)))
         # stack bar
         else if cfg.multiple == \stack =>
           a[cv] = gap/2
           a[cs] = bw - gap
+          if max-w and a[cs] > max-w =>
+            a[cv] += (a[cs] - max-w) / 2
+            a[cs] = max-w
           a[pv] = if removing => sv(d.offset + v/2)
           else Math.round(Math.min(sv(d.offset), sv(d.offset + v)))
         a[ps] = if removing => 0 else Math.round(Math.abs(sv(0) - sv(v)))
         a
 
+      # 圓角只做在「最外端」: 分組的每一根、堆疊的最後一段 ( 數值不為 0 的 ).
+      # SVG 的 rx 四個角都會圓, 所以:
+      #  - 最外段從基線長出來時, 起點那一端往基線外多畫 rr, 由繪圖區的 clipPath 裁掉
+      #  - 堆疊的最外段底下那兩個圓角缺口, 由前一段往外多畫 rr 補上 ( 前一段疊在下層, 只露出缺口 )
+      # 回傳 rx, 並直接修改 a ( geom 的結果 )
+      top = if cfg.multiple == \group => null else bars.filter((d) -> d.size).[* - 1]
+      prev = if !top => null else bars.filter((d) -> d.size and d.order < top.order).[* - 1]
+      shape = (d, v, a, main = true) ->
+        if !(radius > 0) or !v or d._removing => return 0
+        col = type == \column
+        sv = if col => scale.y else scale.x
+        [pv, ps, cs] = if col => <[y height width]> else <[x width height]>
+        base = if cfg.multiple == \group => 0 else d.offset
+        dir = if sv(base + v) > sv(base) => 1 else -1
+        rr-of = (a, at-base) -> Math.min(radius, a[cs] / 2, (if at-base => a[ps] else a[ps] / 2)) >? 0
+        if !top or d.key == top.key =>
+          at-base = (base == 0)
+          rr = rr-of a, at-base
+          if at-base =>
+            if dir > 0 => a[pv] -= rr
+            a[ps] += rr
+          return rr
+        if main and prev and d.key == prev.key =>
+          rr = rr-of geom(top, top.size), false
+          if dir < 0 => a[pv] -= rr
+          a[ps] += rr
+        return 0
+      set-rx = (n, rx) ->
+        if rx => <[rx ry]>.map -> n.setAttribute it, rx
+        else <[rx ry]>.map -> n.removeAttribute it
+
       color = (d) -> tint.get d.name, (if cfg.color-variant => ((j/data.length) - 0.5) else 0)
       fill = (d) ->
         # legend 關掉的只降透明 ( 見下面 fill-opacity ), 顏色留著才認得出是哪一項
         if !d.dimmed and partial and d.subset? => self.subset.color(color d) else color d
-      fill-opacity = (d) ->
+      fill-opacity = (d) -> bar-opacity * fill-opacity-of(d)
+      fill-opacity-of = (d) ->
         if d.dimmed => return legend.opacity!
         if partial => return 1
         dim = (((cfg.common or {}).subset or {}).opacity ? 0.2)
@@ -526,7 +788,36 @@ mod = ({context, t}) ->
         init n
       rj.nodes.map (n) ->
         d = n.__data__
-        tween n, (geom(d, d.size) <<< {fill: fill(d), "fill-opacity": fill-opacity(d)})
+        a = geom(d, d.size)
+        set-rx n, shape(d, d.size, a)
+        if stroke-w > 0 =>
+          n.setAttribute \stroke, (if bc.stroke and bc.stroke != \auto => bc.stroke else color d)
+          n.setAttribute \stroke-width, stroke-w
+        else <[stroke stroke-width]>.map -> n.removeAttribute it
+        tween n, (a <<< {fill: fill(d), "fill-opacity": fill-opacity(d)})
+
+      # 數值標籤的候選: 每一段 ( 或堆疊的總和 ) 一個, 帶著長條的最終位置
+      if lmode =>
+        cat = if type == \column => scale.x(item.name) else scale.y(item.name)
+        if lmode == \total =>
+          segs = bars.filter (d) -> d.size and !d.dimmed
+          if segs.length =>
+            [s0, s1] = [segs.0, segs[* - 1]]
+            [a0, a1] = [geom(s0, s0.size), geom(s1, s1.size)]
+            lcands.push {
+              key: "#{item.name}/total", kind: \total, cat, a0, a1
+              text: lfmt(item.sum), fill: color(s1), opacity: fill-opacity-of(s1)
+            }
+        else
+          bars.map (d) ->
+            if !d.size or d.dimmed => return
+            lcands.push {
+              key: "#{item.name}/#{d.key}", kind: \seg, cat, a0: geom(d, d.size)
+              text: lfmt(if cfg.percent => d.percent else d.raw)
+              # 能不能往外放: 分組的每一根, 或堆疊的最外段
+              outer: (!top or d.key == top.key)
+              fill: color(d), opacity: fill-opacity-of(d), bar-opacity: fill-opacity(d)
+            }
 
       # partial: 在同一格裡切出被選中的那一段, 不新增堆疊層 -
       # 真正的 stack bar 上再疊一層「其它」會讓堆疊的語意打架
@@ -538,7 +829,11 @@ mod = ({context, t}) ->
         init n
       pj.nodes.map (n) ->
         d = n.__data__
-        tween n, (geom(d, d.subset) <<< {fill: color(d)})
+        a = geom(d, d.subset)
+        set-rx n, shape(d, d.subset, a, false)
+        tween n, (a <<< {fill: color(d)})
+
+    labels.call @, lcands
 
     if @cfg.brush.enabled =>
       @g.brush.style.display = \block

@@ -75,6 +75,11 @@ data =
     d = scores!
     d.subset = d.raw.filter (r, i) -> i % 3 == 0
     d
+  # 5 個類別、2 個系列 ( 分組時每根夠寬, 標籤放得下 ). 自己的種子, 不影響其他資料
+  few: do ->
+    d = fruit 5, seed: 21
+    d.binding.size = d.binding.size.slice 0, 2
+    d
 
 cases = []
 
@@ -393,7 +398,102 @@ style = (id) -> (c) ->
   c.config c.mod.styles.find(-> it.id == id).config
   c.resize!
   c.render!
-<[default grouped horizontal percent minimal]>.map (id) ->
+style-ids = <[default rounded labeled slim minimal outline]>
+style-ids.map (id) ->
   cases.push {name: "style-#id", data: \fruit, steps: [style id]}
+
+# 長條都畫出來了, 位置與大小都是數字 ( 沒有 NaN )
+bars-ok = (c) ->
+  rs = Array.from(c.svg.querySelectorAll 'g.bar > rect.data')
+  if !rs.length => throw new Error("沒有畫出長條")
+  for r in rs => for k in <[x y width height]> =>
+    if isNaN(+r.getAttribute k) => throw new Error("長條的 #k 是 #{r.getAttribute k}")
+# 數值標籤: 都在繪圖區裡, 彼此不重疊
+labels-ok = (min = 1) -> (c) ->
+  ns = Array.from(c.svg.querySelectorAll 'g.labels > text.label')
+  if ns.length < min => throw new Error("標籤只有 #{ns.length} 個, 至少要 #min 個")
+  box = c.layout.get-box \view
+  bs = ns.map -> it.getBBox!
+  for b, i in bs
+    if b.x < -0.5 or b.y < -0.5 or b.x + b.width > box.width + 0.5 or b.y + b.height > box.height + 0.5 =>
+      throw new Error("標籤 #{ns[i].textContent} 超出繪圖區: #{JSON.stringify [b.x, b.y, b.width, b.height]}")
+    for j from i + 1 til bs.length
+      o = bs[j]
+      if b.x + 0.5 < o.x + o.width and o.x + 0.5 < b.x + b.width and b.y + 0.5 < o.y + o.height and o.y + 0.5 < b.y + b.height =>
+        throw new Error("標籤 #{ns[i].textContent} 與 #{ns[j].textContent} 重疊")
+# 樣式只管外觀: 套了之後結構設定 ( type / multiple / percent / bin ) 要跟原本一樣
+keeps = (want) -> (c) ->
+  for k, v of want when k in <[type multiple percent bin]>
+    got = if k == \bin => c.cfg.bin.enabled else c.cfg[k]
+    exp = if k == \bin => v.enabled else v
+    if got != exp => throw new Error("套樣式之後 #k 變成 #{JSON.stringify got}, 應為 #{JSON.stringify exp}")
+
+# 樣式套到內建圖表的各種結構上 ( 橫條、分組、100% 堆疊、直方圖 ) 不會壞
+structs =
+  * name: "type=bar", data: \fruit, config: {type: \bar}
+  * name: "multiple=group", data: \few, config: {multiple: \group}
+  * name: "percent", data: \fruit, config: {percent: true}
+  * name: "bin", data: \scores, config: {gap: 0, bin: {enabled: true, width: 10}}
+for id in <[labeled rounded outline slim]> => for st in structs =>
+  cases.push {name: "style-#id,#{st.name}", data: st.data, config: st.config, steps: [style(id), keeps(st.config), bars-ok]}
+
+# 圓角 ( bar.radius ): 只圓外端; 堆疊只圓整根的最外端
+cases ++= [
+  * name: "radius:stack", data: \fruit, config: {bar: {radius: 6}}, steps: [bars-ok]
+  * name: "radius:stack,type=bar", data: \fruit, config: {type: \bar, bar: {radius: 6}}, steps: [bars-ok]
+  * name: "radius:group", data: \few, config: {multiple: \group, bar: {radius: 100}}, steps: [bars-ok]
+  * name: "radius:single,type=bar", data: \single, config: {type: \bar, gap: 8, bar: {radius: 100}}, steps: [bars-ok]
+  * name: "radius:percent", data: \fruit, config: {percent: true, bar: {radius: 10}}, steps: [bars-ok]
+  # 圓角拿掉: clipPath 與 rx 都要清掉, 跟沒設過一樣
+  * name: "radius:off", data: \fruit, config: {bar: {radius: 6}}
+    steps: [(c) ->
+      c.config {bar: {radius: 0}}
+      c.resize!; c.render!
+      if c.svg.querySelector('clipPath') or c.svg.querySelector('rect[rx]') => throw new Error("圓角關掉後還留著 clipPath 或 rx")
+    ]
+]
+
+# 長條的其他外觀: 寬度上限、組內間距、外框
+cases ++= [
+  * name: "bar:max-width", data: \fruit, config: {bar: {max-width: 12}}, steps: [bars-ok]
+  * name: "bar:max-width,inner-gap,group", data: \few, config: {multiple: \group, bar: {max-width: 20, inner-gap: 4}}, steps: [bars-ok]
+  * name: "bar:stroke", data: \few, config: {bar: {stroke-width: 2, stroke: \#333}}, steps: [bars-ok]
+  * name: "bar:outline,type=bar", data: \few, config: {type: \bar, multiple: \group, bar: {opacity: 0.2, stroke-width: 1.5}}, steps: [bars-ok]
+]
+
+# 數值標籤 ( label ): 直 / 橫、單一系列、堆疊、分組、percent; 放不下的移到外面或藏起來
+cases ++= [
+  * name: "label:single", data: \single, config: {label: {show: true}}, steps: [labels-ok 6]
+  * name: "label:single,type=bar", data: \single, config: {type: \bar, label: {show: true}}, steps: [labels-ok 6]
+  * name: "label:single,inside", data: \single, config: {label: {show: true, position: \inside}}, steps: [labels-ok 6]
+  * name: "label:stack", data: \fruit, config: {label: {show: true}}, steps: [labels-ok 20]
+  * name: "label:stack,type=bar", data: \fruit, config: {type: \bar, label: {show: true}}, steps: [labels-ok 20]
+  # 堆疊選 outside: 整根末端標總和
+  * name: "label:stack,outside", data: \fruit, config: {label: {show: true, position: \outside}}
+    steps: [labels-ok(11), (c) ->
+      ns = Array.from(c.svg.querySelectorAll 'g.labels > text.label')
+      if ns.length != c.data.length => throw new Error("應該每根一個總和標籤: #{ns.length}")
+    ]
+  * name: "label:stack,outside,type=bar", data: \fruit, config: {type: \bar, label: {show: true, position: \outside}}, steps: [labels-ok 11]
+  * name: "label:group", data: \few, config: {multiple: \group, label: {show: true}}, steps: [labels-ok 10]
+  * name: "label:group,type=bar", data: \few, config: {type: \bar, multiple: \group, label: {show: true}}, steps: [labels-ok 10]
+  # percent: 標的是比例
+  * name: "label:percent", data: \fruit, config: {percent: true, label: {show: true}}
+    steps: [labels-ok(12), (c) ->
+      if !Array.from(c.svg.querySelectorAll 'g.labels > text.label').every(-> /%$/.test it.textContent) => throw new Error("percent 時標籤應該是百分比")
+    ]
+  * name: "label:percent,type=bar,format", data: \fruit, config: {type: \bar, percent: true, label: {show: true, format: \.1%, size: 10}}, steps: [labels-ok 10]
+  # 擠: 40 根的堆疊多數放不下, 藏起來而不是疊在一起
+  * name: "label:many,stack", data: \many, config: {label: {show: true}}, steps: [labels-ok 0]
+  * name: "label:many,type=bar", data: \many, config: {type: \bar, label: {show: true}}, steps: [labels-ok 0]
+  * name: "label:bin", data: \scores, config: {gap: 0, bin: {enabled: true, width: 10}, label: {show: true}}, steps: [labels-ok 5]
+  # 標籤關掉: 整層拿掉
+  * name: "label:off", data: \fruit, config: {label: {show: true}}
+    steps: [(c) ->
+      c.config {label: {show: false}}
+      c.resize!; c.render!
+      if c.svg.querySelector('g.labels') => throw new Error("標籤關掉後還留著")
+    ]
+]
 
 mctest.suite {data, cases, size: [480, 300]}
