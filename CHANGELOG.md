@@ -1,5 +1,38 @@
 # Change Logs
 
+## v0.1.0
+
+ - add appearance options. the defaults keep the current look ( existing snapshots unchanged ):
+   - `bar.radius` ( px, default 0 ): rounded bar ends. only the end away from the baseline is rounded, and a stacked bar
+     rounds only the end of the whole stack ( the outermost non-zero segment; the segment below fills its lower corners ).
+     kept within half the bar thickness, so a large value gives fully round ends. the bar layer is clipped at the baseline
+     while on
+   - `bar.max-width` ( px, default 0 = no limit ): largest bar thickness, bars centered in their slot
+   - `bar.inner-gap` ( px, default 0 ): space between the bars in a group ( group mode )
+   - `bar.opacity` ( 0 ~ 1, default 1 ): fill opacity
+   - `bar.stroke` ( color, default auto = the bar's color ) / `bar.stroke-width` ( px, default 0 = none ): bar outlines
+   - `label.show` ( default false ): values written on the bars, with `label.position` ( auto / inside / center / outside,
+     default auto ), `label.format` ( default empty: 3 significant digits, k / M from a thousand up ), `label.size`
+     ( px, default 11 ), `label.color` ( default auto: black or white by the bar color, text color outside the bars ).
+     - auto: center when stacked ( 2+ visible series ), outside otherwise
+     - stacked + outside: one label per stack with the total at its end ( with percent, labels go in the middle instead )
+     - percent: labels show the share ( `.0%` ), the raw value stays in the tooltip
+     - a label that doesn't fit its bar moves outside when it can ( single / grouped bars, or the outermost segment of a
+       stack ), otherwise it's hidden; outside labels get room at the end of the value axis
+ - add `styles`: style presets for quick style picking, each `{id, name: {en, zh-TW}, config}` with only what differs from
+   the defaults ( no palette / background ). styles are about looks only: they never set `type`, `multiple`, `percent`,
+   `bin`, `sort`, `brush` or `dancing`, so they work on every built-in bar chart ( column, bar, grouped, stacked, 100%,
+   histogram ), and only change both axes together since x / y swap roles with `type`:
+   - `default`: the defaults
+   - `rounded`: rounded ends ( 8px ), wider gaps, no tick marks
+   - `labeled`: value labels on the bars, slightly rounded, no tick marks
+   - `slim`: thin bars ( max 8px ) with round ends, no axis lines or tick marks
+   - `minimal`: bars side by side with no gap, no axis lines / tick marks / axis titles, legend at the bottom
+   - `outline`: pale fill with an outline in the bar color
+ - add test cases `style-<id>`, styles on bar / group / percent / histogram ( `style-<id>,<structure>` ), and
+   `radius:*`, `bar:*`, `label:*` for the new options
+
+
 ## v0.0.20
 
  - fix bug: series colors depended on how many times the chart was drawn ( the legend, drawn in reverse order, took colors first, and setting the palette reset that only on the first draw ), so the editor and the shared page could color the series differently. colors are now assigned in series ( data column ) order: the first column always gets the first color. snapshots updated
