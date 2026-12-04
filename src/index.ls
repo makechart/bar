@@ -50,6 +50,33 @@ mod = ({context, t}) ->
     binding:
       size: [0 to 3].map (i) -> {key: cat[i], unit: "KG"}
       name: {key: "name"}
+  # 樣式預設集: 編輯器套用時先重設為預設值、再合併 config ( palette 與 background 保留 ),
+  # 所以 config 只寫跟預設不同的部分, 不寫配色也不碰資料相關設定
+  styles:
+    * id: \default, name: {en: "Default", "zh-TW": "預設"}, config: {}
+    * id: \grouped, name: {en: "Grouped", "zh-TW": "並排分組"}
+      config:
+        multiple: \group
+        gap: 8
+        yaxis: {grid: {show: true}}
+    * id: \horizontal, name: {en: "Horizontal", "zh-TW": "橫向長條"}
+      config:
+        type: \bar
+        gap: 6
+        xaxis: {grid: {show: true, dash: '3,3', opacity: 0.25}}
+        legend: {position: \bottom}
+    * id: \percent, name: {en: "100% stacked", "zh-TW": "百分比堆疊"}
+      config:
+        percent: true
+        gap: 0
+        legend: {position: \bottom}
+        # 0 到 1 的比例, 預設的 .3s 會顯示成 800m
+        yaxis: {label: {format: '.1f'}}
+    * id: \minimal, name: {en: "Minimal", "zh-TW": "極簡"}
+      config:
+        gap: 12
+        yaxis: {enabled: false}
+        xaxis: {baseline: {show: false}, tick: {inner: 0}, caption: {show: false}}
   config: {
     legend: {} <<< chart.utils.config.preset.legend
     xaxis: JSON.parse(JSON.stringify(chart.utils.config.preset.axis))

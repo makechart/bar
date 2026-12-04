@@ -388,4 +388,12 @@ cases ++= [
     steps: [(b) -> b.set-filter \region, {field: \region, values: <[North]>}]
 ]
 
+# 樣式預設集 ( mod.styles ): 直接拿 mod 裡的 config 套, 跟網站一樣只合併部分設定. 資料用固定種子的 fruit
+style = (id) -> (c) ->
+  c.config c.mod.styles.find(-> it.id == id).config
+  c.resize!
+  c.render!
+<[default grouped horizontal percent minimal]>.map (id) ->
+  cases.push {name: "style-#id", data: \fruit, steps: [style id]}
+
 mctest.suite {data, cases, size: [480, 300]}

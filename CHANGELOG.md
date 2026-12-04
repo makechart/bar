@@ -1,5 +1,17 @@
 # Change Logs
 
+## v0.1.0
+
+ - add `styles`: style presets for quick style picking, each `{id, name: {en, zh-TW}, config}` with only what differs from the defaults
+   ( no palette / background, no data settings ):
+   - `default`: the defaults
+   - `grouped`: series side by side ( `multiple` group ), horizontal grid lines
+   - `horizontal`: horizontal bars ( `type` bar ) with dashed vertical grid lines, legend at the bottom
+   - `percent`: 100% stacked ( `percent` ) with no gaps, legend at the bottom, value axis labels as `0.2`, `0.4` ...
+   - `minimal`: wider gaps, no value axis, no baseline / ticks / caption on the category axis
+ - add test cases `style-<id>` for each style
+
+
 ## v0.0.20
 
  - fix bug: series colors depended on how many times the chart was drawn ( the legend, drawn in reverse order, took colors first, and setting the palette reset that only on the first draw ), so the editor and the shared page could color the series differently. colors are now assigned in series ( data column ) order: the first column always gets the first color. snapshots updated
